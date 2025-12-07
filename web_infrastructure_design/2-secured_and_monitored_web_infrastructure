@@ -1,0 +1,247 @@
+[User Browser]
+   |
+   | HTTPS -> DNS www.foobar.com -> LB_IP (e.g. 8.8.8.8)
+   v
++-----------------------------+
+|        HAProxy (LB)         |
+|  - SSL cert: www.foobar.com |
+|  - TLS terminate & re-encrypt -> backends OR passthrough
+|  - health checks, LB alg: leastconn
++-----------------------------+
+           |       |
+  (private network / VLAN)
+           |       |
+  +--------+       +--------+
+  | Server A        Server B |
+  | + Firewall A    + Firewall B
+  | + Nginx         + Nginx
+  | + App server    + App server
+  | + MySQL (Replica) MySQL (Replica/Primary)
+  | + /var/www/     + /var/www/
+  | + Monitoring Agent (Sumo) on each host
+  +----------------+----------------+
+           |
+           v
+       Server C (DB Primary)
+  + Firewall C
+  + Nginx (optional for maintenance)
+  + App server (optional)
+  + MySQL (Primary - accepts writes)
+  + /var/www/ (same codebase)
+  + Monitoring Agent (Sumo)
+For every additional element — why it’s added
+
+3 Firewalls (one per host): protect each host from unwanted traffic, limit which ports are reachable, and enforce network segmentation (only LB allowed to receive 80/443 publicly; DB only reachable from backend network).
+
+1 SSL certificate for www.foobar.com: enables encrypted HTTPS between users and your public endpoint so credentials and data are private and integrity is protected.
+
+3 Monitoring clients (one per server): collect metrics, logs, and traces and send them to a central service for alerting, dashboards, and troubleshooting. Each host must run an agent so you get host-level visibility and app-level logs.
+
+What are firewalls for
+
+Packet filtering / access control: block or allow traffic by source IP, destination IP, port, protocol.
+
+Reduce attack surface: only expose required services (e.g., HAProxy: 80/443 public; SSH only from admin IPs).
+
+Network segmentation: prevent public clients from reaching DB ports directly; allow only LB → app and app → DB internal flows.
+
+Host-based protection: stop lateral movement if one host is compromised (iptables, nftables, ufw, or cloud security groups).
+
+Why is the traffic served over HTTPS
+
+Confidentiality: encrypts data in transit so eavesdroppers cannot read sensitive information (passwords, session tokens).
+
+Integrity: prevents tampering of content in transit.
+
+Authentication: TLS certs assure users they’re talking to www.foobar.com (not an impostor) when CAs are trusted.
+
+Compliance & SEO: many standards and browsers require HTTPS; browsers mark HTTP sites as “Not secure.”
+
+What monitoring is used for
+
+Purpose: detect outages, latency spikes, resource exhaustion, replication lag, errors, and security incidents.
+
+Types of data collected: metrics (CPU, memory, disk, network), application metrics (QPS, response time, error rate), logs (access and error logs), traces (distributed tracing), and alerts.
+
+Example stack choices: Sumo Logic / DataDog / New Relic for logs+metrics; Prometheus + Grafana for metrics; ELK/EFK for logs.
+
+How the monitoring tool is collecting data
+
+Agent-based (push): a lightweight agent runs on each server and forwards metrics & logs to the monitoring backend (e.g., Sumo Collector). The agent tails /var/log/nginx/access.log and /var/log/nginx/error.log, collects host metrics, and sends them over TLS to the vendor.
+
+Scrape/pull model (Prometheus): Prometheus server scrapes endpoints (/metrics) exposed by node_exporter, nginx_exporter, or app instrumentations on the backend network.
+
+Log forwarding: agents parse and compress logs and send them to the central log store (HTTPS/TLS).
+
+Traces: app instrumented to send spans to trace collector (Jaeger/Zipkin or vendor-managed tracing).
+
+Example (Sumo-like) flow: host agent → TLS → Sumo collectors → indexing → dashboards/alerts.
+
+How to monitor web server QPS (queries/requests per second)
+
+Method A — Nginx access logs + log aggregation: count GET/POST lines per second in access.log using the monitoring agent or log pipeline (extract timestamps, aggregate per second/minute). Many log services can compute QPS from access logs automatically.
+
+Method B — Nginx stub_status + metrics exporter: enable stub_status (or nginx-prometheus-exporter) and have Prometheus scrape it; compute QPS from nginx_http_requests_total as a rate over 1m. Command: rate(nginx_http_requests_total[1m]) in Prometheus/Grafana.
+
+Method C — HAProxy metrics: if HAProxy is the LB, use HAProxy stats or HAProxy exporter; it reports per-backend request rates.
+
+Method D — App instrumentation: instrument app to increment counters (e.g., Prometheus client Counter) on each request and expose /metrics for scrape.
+
+Recommendation: use exporter + Prometheus scrape → Grafana dashboard with rate(...) for accurate QPS with alerts (e.g., alert if QPS crosses threshold or drops to 0 unexpectedly).For every additional element — why it’s added
+
+3 Firewalls (one per host): protect each host from unwanted traffic, limit which ports are reachable, and enforce network segmentation (only LB allowed to receive 80/443 publicly; DB only reachable from backend network).
+
+1 SSL certificate for www.foobar.com: enables encrypted HTTPS between users and your public endpoint so credentials and data are private and integrity is protected.
+
+3 Monitoring clients (one per server): collect metrics, logs, and traces and send them to a central service for alerting, dashboards, and troubleshooting. Each host must run an agent so you get host-level visibility and app-level logs.
+
+What are firewalls for
+
+Packet filtering / access control: block or allow traffic by source IP, destination IP, port, protocol.
+
+Reduce attack surface: only expose required services (e.g., HAProxy: 80/443 public; SSH only from admin IPs).
+
+Network segmentation: prevent public clients from reaching DB ports directly; allow only LB → app and app → DB internal flows.
+
+Host-based protection: stop lateral movement if one host is compromised (iptables, nftables, ufw, or cloud security groups).
+
+Why is the traffic served over HTTPS
+
+Confidentiality: encrypts data in transit so eavesdroppers cannot read sensitive information (passwords, session tokens).
+
+Integrity: prevents tampering of content in transit.
+
+Authentication: TLS certs assure users they’re talking to www.foobar.com (not an impostor) when CAs are trusted.
+
+Compliance & SEO: many standards and browsers require HTTPS; browsers mark HTTP sites as “Not secure.”
+
+What monitoring is used for
+
+Purpose: detect outages, latency spikes, resource exhaustion, replication lag, errors, and security incidents.
+
+Types of data collected: metrics (CPU, memory, disk, network), application metrics (QPS, response time, error rate), logs (access and error logs), traces (distributed tracing), and alerts.
+
+Example stack choices: Sumo Logic / DataDog / New Relic for logs+metrics; Prometheus + Grafana for metrics; ELK/EFK for logs.
+
+How the monitoring tool is collecting data
+
+Agent-based (push): a lightweight agent runs on each server and forwards metrics & logs to the monitoring backend (e.g., Sumo Collector). The agent tails /var/log/nginx/access.log and /var/log/nginx/error.log, collects host metrics, and sends them over TLS to the vendor.
+
+Scrape/pull model (Prometheus): Prometheus server scrapes endpoints (/metrics) exposed by node_exporter, nginx_exporter, or app instrumentations on the backend network.
+
+Log forwarding: agents parse and compress logs and send them to the central log store (HTTPS/TLS).
+
+Traces: app instrumented to send spans to trace collector (Jaeger/Zipkin or vendor-managed tracing).
+
+Example (Sumo-like) flow: host agent → TLS → Sumo collectors → indexing → dashboards/alerts.
+
+How to monitor web server QPS (queries/requests per second)
+
+Method A — Nginx access logs + log aggregation: count GET/POST lines per second in access.log using the monitoring agent or log pipeline (extract timestamps, aggregate per second/minute). Many log services can compute QPS from access logs automatically.
+
+Method B — Nginx stub_status + metrics exporter: enable stub_status (or nginx-prometheus-exporter) and have Prometheus scrape it; compute QPS from nginx_http_requests_total as a rate over 1m. Command: rate(nginx_http_requests_total[1m]) in Prometheus/Grafana.
+
+Method C — HAProxy metrics: if HAProxy is the LB, use HAProxy stats or HAProxy exporter; it reports per-backend request rates.
+
+Method D — App instrumentation: instrument app to increment counters (e.g., Prometheus client Counter) on each request and expose /metrics for scrape.
+
+Recommendation: use exporter + Prometheus scrape → Grafana dashboard with rate(...) for accurate QPS with alerts (e.g., alert if QPS crosses threshold or drops to 0 unexpectedly)
+Issues with this infrastructure (and short mitigations)
+1) Why terminating SSL at the load balancer level can be an issue
+
+Plaintext inside network: If you terminate TLS at HAProxy and then forward plain HTTP to backends, the internal network (LB → app servers) carries unencrypted traffic. If the internal network or LB is compromised, sensitive data may be exposed.
+
+Mitigations / alternatives:
+
+Re-encrypt to backends: LB terminates client TLS and establishes TLS to backends (mutual TLS optionally). That keeps traffic encrypted end-to-end.
+
+Use private, isolated backend network / VLAN so the risk is minimized.
+
+Use mTLS between LB and app servers to ensure both ends are authenticated.
+
+Store certs securely (e.g., use Vault or KMS for private keys).
+
+2) Why having only one MySQL server capable of accepting writes is an issue
+
+Single-writer SPOF: if the primary fails, no writes can be performed until a replica is promoted — causing downtime for any write operations.
+
+Replication lag & consistency: replicas lag behind primary; read-after-write consistency problems if the app reads from replicas immediately after writes.
+
+Mitigations:
+
+Automated failover / orchestration (Orchestrator, MHA) to promote a replica quickly.
+
+Multi-primary or distributed databases (Galera / Vitess / CockroachDB) for multi-writer capability if your app supports it.
+
+Regular backups and tested recovery procedures.
+
+3) Why having servers with all the same components (DB + web + app on same hosts) might be a problem
+
+Resource contention: web, app, and DB compete for CPU/memory/disk I/O on the same machine; a noisy neighbor (DB backup) can starve web requests.
+
+Scaling limitations: you can’t scale compute horizontally independently of DB; e.g., scaling app workers requires also scaling DB unless separated.
+
+Harder to secure & maintain: larger attack surface on each host; patching/maintenance impacts multiple roles.
+
+Operational complexity: backups, restores, and upgrades risk affecting everything.
+
+Mitigations:
+
+Separate concerns: put DB on dedicated DB nodes (or managed DB), run stateless app servers behind LB, use shared storage or CI/CD for code.
+
+Use resource limits / cgroups / containers to isolate resource usage.
+
+Dedicated monitoring per role to detect resource contention early.
+
+Short verbal script you can use while whiteboarding (30–45s)
+
+“Users resolve www.foobar.com to the HAProxy IP and connect over HTTPS (TLS with the certificate for www.foobar.com). HAProxy terminates TLS and load-balances requests to Server A / B in the private network. Each server has a host firewall restricting ports and runs Nginx → app → MySQL (Server C is the primary DB). A monitoring agent on every server forwards metrics and logs to our monitoring service, where we compute QPS using nginx exporters and Prometheus or from access logs. Firewalls reduce attack surface; HTTPS protects data-in-transit; monitoring alerts us fast. Caveats: terminating SSL at LB exposes plaintext internally unless we re-encrypt, a single writable MySQL is a potential SPOF and replicas can lag, and co-locating DB+app on the same host causes resource contention — separate roles or managed DBs are preferred.”Issues with this infrastructure (and short mitigations)
+1) Why terminating SSL at the load balancer level can be an issue
+
+Plaintext inside network: If you terminate TLS at HAProxy and then forward plain HTTP to backends, the internal network (LB → app servers) carries unencrypted traffic. If the internal network or LB is compromised, sensitive data may be exposed.
+
+Mitigations / alternatives:
+
+Re-encrypt to backends: LB terminates client TLS and establishes TLS to backends (mutual TLS optionally). That keeps traffic encrypted end-to-end.
+
+Use private, isolated backend network / VLAN so the risk is minimized.
+
+Use mTLS between LB and app servers to ensure both ends are authenticated.
+
+Store certs securely (e.g., use Vault or KMS for private keys).
+
+2) Why having only one MySQL server capable of accepting writes is an issue
+
+Single-writer SPOF: if the primary fails, no writes can be performed until a replica is promoted — causing downtime for any write operations.
+
+Replication lag & consistency: replicas lag behind primary; read-after-write consistency problems if the app reads from replicas immediately after writes.
+
+Mitigations:
+
+Automated failover / orchestration (Orchestrator, MHA) to promote a replica quickly.
+
+Multi-primary or distributed databases (Galera / Vitess / CockroachDB) for multi-writer capability if your app supports it.
+
+Regular backups and tested recovery procedures.
+
+3) Why having servers with all the same components (DB + web + app on same hosts) might be a problem
+
+Resource contention: web, app, and DB compete for CPU/memory/disk I/O on the same machine; a noisy neighbor (DB backup) can starve web requests.
+
+Scaling limitations: you can’t scale compute horizontally independently of DB; e.g., scaling app workers requires also scaling DB unless separated.
+
+Harder to secure & maintain: larger attack surface on each host; patching/maintenance impacts multiple roles.
+
+Operational complexity: backups, restores, and upgrades risk affecting everything.
+
+Mitigations:
+
+Separate concerns: put DB on dedicated DB nodes (or managed DB), run stateless app servers behind LB, use shared storage or CI/CD for code.
+
+Use resource limits / cgroups / containers to isolate resource usage.
+
+Dedicated monitoring per role to detect resource contention early.
+
+Short verbal script you can use while whiteboarding (30–45s)
+
+“Users resolve www.foobar.com to the HAProxy IP and connect over HTTPS (TLS with the certificate for www.foobar.com). HAProxy terminates TLS and load-balances requests to Server A / B in the private network. Each server has a host firewall restricting ports and runs Nginx → app → MySQL (Server C is the primary DB). A monitoring agent on every server forwards metrics and logs to our monitoring service, where we compute QPS using nginx exporters and Prometheus or from access logs. Firewalls reduce attack surface; HTTPS protects data-in-transit; monitoring alerts us fast. Caveats: terminating SSL at LB exposes plaintext internally unless we re-encrypt, a single writable MySQL is a potential SPOF and replicas can lag, and co-locating DB+app on the same host causes resource contention — separate roles or managed DBs are preferred.”.

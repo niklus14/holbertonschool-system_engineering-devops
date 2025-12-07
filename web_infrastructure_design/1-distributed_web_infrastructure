@@ -1,0 +1,119 @@
+[User's browser]
+      |
+      | DNS lookup: www.foobar.com -> LB_IP (e.g. 8.8.8.8)
+      v
++---------------------------------+
+|         HAProxy (Load Balancer) |
+|   - Public IP: 8.8.8.8          |
+|   - Port 80/443                 |
++---------------------------------+
+      |                |
+      | proxy_pass     | proxy_pass
+      v                v
++-----------+      +-----------+
+| Server A  |      | Server B  |
+| (App+DB)  |      | (App+DB)  |
+| +-------+ |      | +-------+ |
+| | Nginx | |      | | Nginx | |
+| +---+---+ |      | +---+---+ |
+|     |     |      |     |     |
+|  App Server |    |  App Server|
+|  (php-fpm/  |    |  (php-fpm/ |
+|   gunicorn) |    |   gunicorn)|
+|     |     |      |     |     |
+| /var/www/foobar.com  | /var/www/foobar.com
+|     |     |      |     |     |
+| +---+---+ |      | +---+---+ |
+| | MySQL  | | <---replication-- MySQL (Replica/Primary)
+| +-------+ |      | +-------+ |
++-----------+      +-----------+
+
+Legend: HAProxy does health checks; App servers serve requests; DBs are in Primary-Replica cluster (one is primary, other is replica).
+For every additional element, why you are adding it
+
+HAProxy (Load Balancer) — Distributes incoming traffic across the two app servers so one server doesn’t carry all the load; enables taking one server out for maintenance without total downtime.
+
+Second server (Server B) — Provides redundancy and capacity (horizontal scale) so the service continues if Server A fails or is overloaded.
+
+Nginx on each server — Public HTTP(S) entrypoint that serves static assets and proxies dynamic requests to the app server; improves performance and security isolation.
+
+Application server on each server (php-fpm/gunicorn/etc.) — Runs the application code, executes business logic and prepares responses that Nginx proxies.
+
+Application files on each server (/var/www/foobar.com) — Each server must have the same codebase so either can handle any request; keeps responses consistent.
+
+MySQL instances (Primary + Replica) — Provide persistent storage. Primary accepts writes; Replica maintains a copy for read-scaling and failover.
+
+What distribution algorithm your load balancer is configured with and how it works
+
+Algorithm chosen: leastconn (least connections).
+How it works: HAProxy tracks active connections on each backend server. When a new connection arrives it forwards it to the backend with the fewest active connections. This reduces overload on a server that’s currently handling many long-running requests and adapts better than simple round-robin when request durations vary.
+
+Is your load-balancer enabling an Active-Active or Active-Passive setup — explain the difference
+
+Single LB in the diagram = neither redundant (SPOF). In production you choose one of:
+
+Active-Active: Two (or more) LBs are both actively receiving and distributing traffic (e.g., DNS round-robin, anycast, or fronted by a virtual IP synchronized across LBs). Pros: higher capacity and immediate failover. Cons: sync/config complexity and session handling.
+
+Active-Passive: One LB is active and handles traffic; the passive LB is a hot standby that takes over the VIP when the active fails (via VRRP/keepalived). Pros: simpler state management. Cons: passive capacity is idle until failover.
+
+Which to use: Active-Active for scale/high availability; Active-Passive for simpler HA where capacity is modest.
+
+How a database Primary-Replica (Master-Slave) cluster works
+
+Primary writes binlog: All write operations (INSERT/UPDATE/DELETE) execute on the Primary; those changes are recorded in the binary log (binlog).
+
+Replica reads & replays binlog: Replica connects to Primary, pulls the binlog stream and replays SQL events to reproduce the same state (usually asynchronous).
+
+Read scaling & failover: You can route safe read queries to Replicas to reduce Primary load. If Primary fails, a Replica can be promoted to Primary (manual or automated) and start accepting writes.
+
+Replication lag: Replication is commonly asynchronous — replicas can be slightly behind the primary, so they may not reflect the very latest writes immediately.
+
+What is the difference between the Primary node and the Replica node in regard to the application
+
+Primary (for the application):
+
+Receives and must handle all writes (create/update/delete).
+
+Is the source of truth for fresh data.
+
+Replica (for the application):
+
+Primarily serves read-only queries (SELECT) to offload reads from Primary.
+
+May return slightly stale data because of replication lag — not suitable for immediate-read-after-write without caution.
+
+Can be promoted to Primary in failover scenarios; until promotion it should not accept writes.
+
+You must be able to explain what the issues are with this infrastructure
+Where are SPOF (Single Points Of Failure)
+
+The load balancer (if only one HAProxy instance) — if it fails, no traffic reaches either app server.
+
+The Primary database (single writer) — if it fails and there's no automated failover, writes stop.
+
+DNS provider / single public IP — DNS misconfiguration or provider outage can make the site unreachable.
+
+Management plane / deployment pipeline (if single) — if your CI/CD host or artifact storage fails, you can’t deploy or roll back.
+
+Shared resources not replicated (e.g., if you use a single shared file store) — its failure takes down functionality.
+
+Security issues (as drawn: no firewall, no HTTPS)
+
+No HTTPS / TLS termination — traffic (including cookies, credentials) travels unencrypted; susceptible to eavesdropping and man-in-the-middle attacks.
+
+No firewall or network segmentation — services (SSH, MySQL) could be exposed to the public Internet; increases attack surface.
+
+Databases reachable from public interfaces — risk of bruteforce, data exfiltration.
+
+No access control / weak auth — if defaults are used (weak DB users, root SSH) the whole system is at risk.
+
+No WAF / no input filtering — application-level attacks (SQLi, XSS) not mitigated by perimeter defenses.
+
+No monitoring
+
+You won’t detect failure modes quickly: CPU/Disk/Memory exhaustion, high latency, error rates, or replication lag will go unnoticed.
+
+No alerting: outages or degraded performance won’t trigger on-call responses.
+
+No historical metrics or logs: troubleshooting and root-cause analysis are slow or impossible without metrics and centralized logs.
+

@@ -1,0 +1,73 @@
+[User's browser]
+      |
+      | DNS lookup: www.foobar.com -> 8.8.8.8 (A record)
+      v
++---------------------------------------+
+|               INTERNET                |
++---------------------------------------+
+      |
+      v
++---------------------------------------+
+|            Single Server (8.8.8.8)    |
+|  +---------------------------------+  |
+|  | Nginx (web server)             |  |
+|  | - listens on :80 and :443      |  |
+|  +---------------+-----------------+  |
+|                  | (fastcgi/http)     |
+|                  v                    |
+|  +---------------------------------+  |
+|  | App Server (PHP-FPM / Gunicorn)|  |
+|  | - executes your application    |  |
+|  | - serves dynamic pages / API   |  |
+|  +---------------+-----------------+  |
+|                  | (SQL)             |
+|                  v                  |
+|  +---------------------------------+  |
+|  | MySQL Database (mysqld)        |  |
+|  | - stores persistent data       |  |
+|  +---------------------------------+  |
+|                                         |
+|  +---------------------------------+  |
+|  | Application files (codebase)   |  |
+|  | - /var/www/foobar.com/         |  |
+|  +---------------------------------+  |
++---------------------------------------+
+What is a server?
+A server is a computer (physical or virtual) that runs software to provide services to other machines or clients over a network. In this design the server is a single machine with IP 8.8.8.8 that hosts the website and its components.
+
+What is the role of the domain name?
+A domain (foobar.com) gives a human-readable name that maps to an IP address via DNS. Users type www.foobar.com and DNS resolves that name to the server IP 8.8.8.8 so the browser can connect.
+
+What type of DNS record is www in www.foobar.com?
+www is usually an A record (or an AAAA record for IPv6) pointing to an IP address. Example: www.foobar.com A 8.8.8.8.
+
+What is the role of the web server (Nginx)?
+Nginx listens for incoming HTTP/HTTPS requests (ports 80/443), serves static files directly (images, CSS, JS), and proxies or forwards dynamic requests to the application server (via FastCGI, proxy_pass, or local socket). It’s the public entrypoint.
+
+What is the role of the application server?
+The app server runs your application code (PHP-FPM, Gunicorn, Node, etc.). It executes business logic, accesses the database, renders dynamic pages or returns JSON for APIs. Nginx forwards appropriate requests to it.
+
+What is the role of the database (MySQL)?
+MySQL stores persistent data (users, posts, transactions). The application server issues SQL queries to read and write this persistent state.
+
+What is the server using to communicate with the users computer?
+Network protocols over TCP/IP: DNS lookup (UDP/TCP to DNS), then HTTP or HTTPS (HTTP over TCP port 80 or TLS over TCP port 443). TLS (HTTPS) adds encryption on top of TCP. The browser issues TCP connections to 8.8.8.8:80 or :443.
+Single Point of Failure (SPOF)
+
+If the server (hardware/VM) fails, the whole website is down. Everything (web, app, DB, files) is on one machine.
+
+Downtime during maintenance / deploys
+
+Deploying code that requires restarting Nginx, PHP-FPM, or the app server may cause requests to fail while services restart. Without blue/green or rolling deploys, you get downtime.
+
+Cannot scale for high traffic
+
+One server has finite CPU, RAM, and network bandwidth. If traffic spikes, performance degrades or the server crashes. The DB is a bottleneck too.
+
+Other issues to mention briefly
+
+Backups and recovery: if disk fails and no backups, data loss.
+
+Security: everything exposed on one host--- a compromise gives attacker full control.
+
+Resource contention: web server, app, and DB compete for CPU/RAM/disk I/O.
